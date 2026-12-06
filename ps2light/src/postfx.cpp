@@ -202,6 +202,8 @@ struct Frame
     bool deferredDone = false;    // INTZ deferred SpotLights + height fog already applied this frame
     int deferredSpots = 0;
     float maxFogLum = 0.0f;       // highest non-black native D3DRS_FOGCOLOR luminance seen this 3D frame
+    bool has1pSway = false;       // c248..c251 exact near-plane-independent 1P BF4 sway registers ready
+    float sway1pRegs[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 1,1,1,1 };
 };
 
 struct DeviceState
@@ -506,10 +508,10 @@ static bool Invert4x4(const double m[16], float out[16])
 // (rifle, hands/arms, optics, Z-prepass, additive light passes, muzzle flash) share this exact matrix,
 // ghosting is physically impossible while delivering authentic 60/120Hz BF4 walk/sprint sway, strafe tilt,
 // mouse-look inertia, landing weight dip, ADS breathing, and rearward Z-axis shoulder recoil kickback!
-static bool Compute1PCamSway(float mCam[16])
+static bool Compute1PCamSway(float outRegs[16])
 {
-    static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    memcpy(mCam, kId, sizeof(kId));
+    static const float kIdRegs[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 1,1,1,1 };
+    memcpy(outRegs, kIdRegs, sizeof(kIdRegs));
     if (!g_cfg.enabled || !g_cfg.bf4Sway || g_cfg.bf4SwayScale <= 0.01f) return false;
     static int s_isVr = -1;
     if (s_isVr < 0) s_isVr = (GetModuleHandleA("RFX.dll") != nullptr) ? 1 : 0;
@@ -517,6 +519,8 @@ static bool Compute1PCamSway(float mCam[16])
 
     float view[16], proj[16], camPos[3];
     if (!FxPatch_GetCameraMatrices(view, proj, camPos)) return false;
+    float fxProj = proj[0], fyProj = proj[5];
+    if (fabsf(fxProj) < 0.05f || fabsf(fyProj) < 0.05f) return false;
 
     LARGE_INTEGER now, freq;
     QueryPerformanceCounter(&now);
@@ -687,13 +691,15 @@ static bool Compute1PCamSway(float mCam[16])
     float r00 = cr * cy + sr * spN * sy,   r01 = sr * cp,   r02 = -cr * sy + sr * spN * cy;
     float r10 = -sr * cy + cr * spN * sy,  r11 = cr * cp,   r12 = sr * sy + cr * spN * cy;
     float r20 = cp * sy,                   r21 = -spN,      r22 = cp * cy;
-    mCam[0]  = r00; mCam[1]  = r01; mCam[2]  = r02; mCam[3]  = 0.0f;
-    mCam[4]  = r10; mCam[5]  = r11; mCam[6]  = r12; mCam[7]  = 0.0f;
-    mCam[8]  = r20; mCam[9]  = r21; mCam[10] = r22; mCam[11] = 0.0f;
-    mCam[12] = tx - pz * r20;
-    mCam[13] = ty - pz * r21;
-    mCam[14] = tz + pz - pz * r22;
-    mCam[15] = 1.0f;
+    // Pack explicit dot-product rows into c248..c251:
+    //   pNew.x = dot(float4(pCam, 1), c248) = x*r00 + y*r10 + z*r20 + t'x
+    //   pNew.y = dot(float4(pCam, 1), c249) = x*r01 + y*r11 + z*r21 + t'y
+    //   pNew.z = dot(float4(pCam, 1), c250) = x*r02 + y*r12 + z*r22 + t'z
+    //   c251   = (1/fx, 1/fy, fx, fy) -> 100% independent of 1P near/far plane & zero row/col ambiguity!
+    outRegs[0]  = r00; outRegs[1]  = r10; outRegs[2]  = r20; outRegs[3]  = tx - pz * r20;
+    outRegs[4]  = r01; outRegs[5]  = r11; outRegs[6]  = r21; outRegs[7]  = ty - pz * r21;
+    outRegs[8]  = r02; outRegs[9]  = r12; outRegs[10] = r22; outRegs[11] = tz + pz - pz * r22;
+    outRegs[12] = 1.0f / fxProj; outRegs[13] = 1.0f / fyProj; outRegs[14] = fxProj; outRegs[15] = fyProj;
 
     s_prevRight[0] = rx; s_prevRight[1] = ry; s_prevRight[2] = rz;
     s_prevUp[0] = ux;    s_prevUp[1] = uy;    s_prevUp[2] = uz;
@@ -1014,7 +1020,6 @@ static void ReleaseHdr(DeviceState& ds)
 // Finish the HDR part of the frame: tone map the FP16 scene into the backbuffer and draw the rest there.
 static void FinishHdr(IDirect3DDevice9* d, DeviceState& ds, const char* why)
 {
-    FxPatch_Set1PSway(false, nullptr);
     if (!ds.frame.active || ds.frame.postDone) return;
     bool is3D = (int)ds.frame.zDraws >= g_cfg.minSceneDraws;
     // Fallback for vehicle / turret / free-camera frames (where BF2 does not issue a 1P weapon depth-clear)
@@ -1213,6 +1218,16 @@ float BeforeDraw(IDirect3DDevice9* d, const char* kind, D3DPRIMITIVETYPE type, U
     if (ds.ab && !ds.zw) PrepareSoftDepth(d, ds, hdrScene);
     else if (ds.zw && ds.frame.depthResolved) ds.frame.depthDirty = true;
 
+    // Bind 1P BF4 kinematics constants (c248..c251) on every vertex shader draw:
+    // Exact identity during world draws (firstPerson=false), rigid 3D BF4 camera-space sway across ALL 1P shaders when firstPerson=true!
+    if (ds.vs)
+    {
+        InsideScope inside;
+        static const float kId1pRegs[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 1,1,1,1 };
+        const float* regs = (ds.frame.firstPerson && ds.frame.has1pSway && !ds.frame.postDone) ? ds.frame.sway1pRegs : kId1pRegs;
+        d->SetVertexShaderConstantF(248, regs, 4);
+    }
+
     // Bind Global Nightfall pixel shader constants (c30) whenever a pixel shader is active during 3D rendering:
     // xyz = precomputed moonlight RGB multiplier (1,1,1 when off -> single 1-ALU mul in all world shaders!), w = active 0/1.
     if (ds.ps)
@@ -1387,7 +1402,6 @@ void OnPresent(IDirect3DDevice9* d)
 
 void OnReset(IDirect3DDevice9* d)
 {
-    FxPatch_Set1PSway(false, nullptr);
     FxPatch_ClearActiveVehicles();
     auto it = g_dev.find(d);
     if (it == g_dev.end()) return;
@@ -1498,10 +1512,7 @@ void OnClear(IDirect3DDevice9* d, DWORD flags, D3DCOLOR color, DWORD rects)
     {
         if (!ds.frame.firstPerson && !ds.frame.deferredDone) RunDeferredLights(d, ds, true);
         if (!ds.frame.firstPerson)
-        {
-            float mCam[16];
-            if (Compute1PCamSway(mCam)) FxPatch_Set1PSway(true, mCam);
-        }
+            ds.frame.has1pSway = Compute1PCamSway(ds.frame.sway1pRegs);
         ds.frame.firstPerson = true;
         FxPatch_SetWorldCameraPhase(false);
     }
