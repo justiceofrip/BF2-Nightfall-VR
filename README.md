@@ -41,7 +41,11 @@ All 6 maps include native moonlit lighting aligned to each map's baked shadows, 
 
 ## Installation (2 Steps)
 1. Extract your chosen release ZIP directly into your Battlefield 2 root folder (where `BF2.exe` / `BF2-VR.exe` live).
-2. Launch **`BF2-VR.exe`** (or **`BF2.exe`**) as normal! First launch compiles patched shaders once into `Documents\Battlefield 2\mods\bf2\cache_ps2light_v15` (your stock cache is untouched).
+2. Launch **`BF2-VR.exe`** (or **`BF2.exe`**) as normal! First launch compiles patched shaders once into `Documents\Battlefield 2\mods\<mod>\cache_ps2light_v15` (your stock cache is untouched).
+
+### Using with Total-Conversion Mods (DZB2, AIX2, etc.)
+- The **6 standalone Nightfall maps** are built for **vanilla `mods/bf2`** and reference vanilla BF2 kits, soldiers, weapons, and vehicles — copying those map folders into total-conversion mods like **DZB2** will crash on template mismatches.
+- To play Nightfall in **DZB2** (or any other total-conversion mod), download **`All_Maps_Nightfall_Mod_Only.zip`** instead and extract it into your BF2 root folder. Launch your mod as normal on its own maps and press **`F8`** in-game (or double-click **`Toggle_Nightfall_All_Maps.bat`**) to switch any map to Nightfall live with all mod kits, weapons, and vehicles intact. *(Note: avoid overwriting an existing custom `dinput8.dll` if a mod already ships one.)*
 
 ## Controls
 - **`F8`** — Toggle **Day ↔ Nightfall** live on any daytime map *(saved automatically to `ps2light.ini`)*
