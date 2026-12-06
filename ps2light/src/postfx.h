@@ -76,6 +76,7 @@ int  FxPatch_GatherTracers(const float camPos[3], const float view[16], const fl
 bool FxPatch_IsCamInVehicle(const float camPos[3], bool isFirstPerson);
 void FxPatch_SetLocalVehLightOff(bool off);
 void FxPatch_ClearActiveVehicles();
+int  FxPatch_ConsumeLocalShots();
 
 namespace PostFX
 {

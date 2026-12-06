@@ -58,7 +58,7 @@ fopen_t g_origFopen;
 CreateDirectoryA_t g_origCreateDirectoryA;
 IDirect3DDevice9* g_dev;
 int g_mode = 1;            // shaderPatch from the ini (read once at install)
-const char* kCacheDir = "cache_ps2light_v15";   // v15: RaShaderBM/SM NaN-source fixes (zero black blotches!), ps_2_b tier-2, heli spotlights/nav LEDs
+const char* kCacheDir = "cache_ps2light_v16";   // v16: 1:1 BF4 3D procedural 1P weapon sway/inertia/ADS/kick (c248..c251) + vs_2_0 promotion
 unsigned g_stat[3], g_unchanged, g_origFailed;
 
 const char* kHelper =
@@ -581,6 +581,22 @@ void PatchGlobalNight(std::string& s, unsigned& count)
                              "\tfinalColor.rgb *= ps2l_nightWater();\n\treturn finalColor;", count);
     }
 
+    // 1:1 BF4 procedural 3D 1P weapon sway/inertia/kick transform (Identity for world draws; M_clipSway for 1P weapon+arms)
+    if (s.find("Out.HPos = mul(getWorldPos(input), ViewProjection);") != std::string::npos &&
+        s.find("ps2l_1pSway") == std::string::npos)
+    {
+        s.insert(0, "row_major float4x4 ps2l_1pSway : register(c248);\n");
+        ReplaceAll(s, "Out.HPos = mul(getWorldPos(input), ViewProjection);",
+                      "Out.HPos = mul(mul(getWorldPos(input), ViewProjection), ps2l_1pSway);", count);
+    }
+    if (s.find("Out.Pos = mul(objSpacePosition, WorldViewProjection);") != std::string::npos &&
+        s.find("ps2l_1pSway") == std::string::npos)
+    {
+        s.insert(0, "row_major float4x4 ps2l_1pSway : register(c248);\n");
+        ReplaceAll(s, "Out.Pos = mul(objSpacePosition, WorldViewProjection);",
+                      "Out.Pos = mul(mul(objSpacePosition, WorldViewProjection), ps2l_1pSway);", count);
+    }
+
     if (hit)
     {
         std::string hdr = kNightHelper;
@@ -632,9 +648,11 @@ std::string PatchText(const std::string& src, int tier, unsigned& count)
     }
     if (tier >= 1)
     {
-        // Only promote HLSL `compile ps_1_x` (and `ps_2_0 -> ps_2_b` on tier 2), never inline `asm { ps_1_4 ... }` blocks
+        // Promote HLSL `compile ps_1_x` (and `ps_2_0 -> ps_2_b` on tier 2) and `compile vs_1_1 -> vs_2_0` (needed for c248..c251!)
         static const std::regex ps1("(\\bcompile\\s+)ps_1_[1-4]\\b");
         s = std::regex_replace(s, ps1, tier >= 2 ? "$1ps_2_b" : "$1ps_2_0");
+        static const std::regex vs1("(\\bcompile\\s+)vs_1_1\\b");
+        s = std::regex_replace(s, vs1, "$1vs_2_0");
         if (tier >= 2)
         {
             static const std::regex ps2("(\\bcompile\\s+)ps_2_0\\b");
@@ -725,6 +743,7 @@ Variant* MakeVariant(LPCVOID src, UINT len, const XMacro* macros, XInclude* inc,
         size_t i = 0;
         for (const XMacro* m = macros; m->Name; m++, i++)
         {
+            if (tier >= 1 && v->macroStore[i] == "vs_1_1") v->macroStore[i] = "vs_2_0";
             if (tier == 1 && std::regex_match(v->macroStore[i], ps1)) v->macroStore[i] = "ps_2_0";
             else if (tier >= 2 && (std::regex_match(v->macroStore[i], ps1) || v->macroStore[i] == "ps_2_0")) v->macroStore[i] = "ps_2_b";
             v->macros.push_back({ m->Name, m->Definition ? v->macroStore[i].c_str() : nullptr });
@@ -1301,6 +1320,10 @@ void __fastcall Hook_PcoHandleMessage(void* pco, void* /*edx*/, int msg, void* s
     if (g_origPcoHandleMsg) g_origPcoHandleMsg(pco, msg, sender, arg);
 }
 
+static volatile LONG g_localShotCounter = 0;
+static float g_lastCamPos[3] = { 0, 0, 0 };
+static bool g_hasLastCamPos = false;
+
 static void RecordProjectileSEH(void* proj)
 {
     __try
@@ -1413,6 +1436,12 @@ static void RecordProjectileSEH(void* proj)
         g_tracers[idx].cur[0] = cp[0];       g_tracers[idx].cur[1] = cp[1];       g_tracers[idx].cur[2] = cp[2];
         g_tracers[idx].kind = kind;
         g_tracers[idx].lastMs = now;
+        if (g_hasLastCamPos)
+        {
+            float ddx = sp[0] - g_lastCamPos[0], ddy = sp[1] - g_lastCamPos[1], ddz = sp[2] - g_lastCamPos[2];
+            if (ddx * ddx + ddy * ddy + ddz * ddz < 1.55f * 1.55f)
+                InterlockedIncrement(&g_localShotCounter);
+        }
         static int s_infLog = 0;
         if ((kind < 3.5f && s_infLog < 4) || g_tracerLogCount < 4)
         {
@@ -1689,6 +1718,8 @@ bool FxPatch_GetCameraMatrices(float outView[16], float outProj[16], float outCa
         memcpy(outView, view, 64);
         memcpy(outProj, proj, 64);
         outCamPos[0] = c2w[12]; outCamPos[1] = c2w[13]; outCamPos[2] = c2w[14];
+        g_lastCamPos[0] = c2w[12]; g_lastCamPos[1] = c2w[13]; g_lastCamPos[2] = c2w[14];
+        g_hasLastCamPos = true;
         if (!g_camLogged)
         {
             g_camLogged = true;
@@ -1760,6 +1791,12 @@ void FxPatch_ClearActiveVehicles()
     LeaveCriticalSection(&g_vehLock);
     g_localVehLightOff = false;
     g_blackoutVehPco = nullptr;
+    InterlockedExchange(&g_localShotCounter, 0);
+}
+
+int FxPatch_ConsumeLocalShots()
+{
+    return (int)InterlockedExchange(&g_localShotCounter, 0);
 }
 
 int FxPatch_GatherTracers(const float camPos[3], const float view[16], const float proj[16],
