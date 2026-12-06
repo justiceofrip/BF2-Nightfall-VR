@@ -1606,6 +1606,8 @@ void PatchPcoVehicleLights()
 typedef void(__thiscall* RvSetFov_t)(void* rv, float fov);
 typedef const float* (__thiscall* RvGetMat_t)(void* rv);
 RvSetFov_t g_origRvSetFov = nullptr;
+RvGetMat_t g_origRvGetProj = nullptr;
+RvGetMat_t g_origRvGetViewProj = nullptr;
 BYTE* g_rendBase = nullptr;
 void* g_rvVtbl = nullptr;
 int g_smoothAdsFov = 1;
@@ -1615,6 +1617,47 @@ float g_curFov = 0.0f;
 LARGE_INTEGER g_fovFreq = {};
 LARGE_INTEGER g_fovLast = {};
 bool g_camLogged = false;
+
+// Unified 1P RenderView kinematics: applied ONLY between OnClear(D3DCLEAR_ZBUFFER) and FinishHdr
+// so 100% of 1P meshes (weapon, hands/arms, optics, Z-prepass, additive lights, muzzle flash) receive
+// the exact same rigid camera-space transform (zero ghosting possible!).
+bool  g_1pSwayActive = false;
+float g_1pCamSway[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+float g_swayProj[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+float g_swayViewProj[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+unsigned g_rvProjHits = 0, g_rvVpHits = 0;
+bool g_rvSwayLogged = false;
+
+static void MulMat4Row(const float a[16], const float b[16], float out[16])
+{
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++)
+            out[r * 4 + c] = a[r * 4 + 0] * b[0 * 4 + c] + a[r * 4 + 1] * b[1 * 4 + c]
+                           + a[r * 4 + 2] * b[2 * 4 + c] + a[r * 4 + 3] * b[3 * 4 + c];
+}
+
+const float* __fastcall Hook_RvGetProj(void* rv, void* /*edx*/)
+{
+    const float* orig = g_origRvGetProj ? g_origRvGetProj(rv) : nullptr;
+    if (!g_1pSwayActive || !orig) return orig;
+    g_rvProjHits++;
+    MulMat4Row(g_1pCamSway, orig, g_swayProj);
+    return g_swayProj;
+}
+
+const float* __fastcall Hook_RvGetViewProj(void* rv, void* /*edx*/)
+{
+    if (!g_1pSwayActive) return g_origRvGetViewProj ? g_origRvGetViewProj(rv) : nullptr;
+    if (!rv || !g_origRvGetProj) return g_origRvGetViewProj ? g_origRvGetViewProj(rv) : nullptr;
+    void** vt = *(void***)rv;
+    const float* view = ((RvGetMat_t)vt[26])(rv);
+    const float* origProj = g_origRvGetProj(rv);
+    if (!view || !origProj) return g_origRvGetViewProj ? g_origRvGetViewProj(rv) : nullptr;
+    g_rvVpHits++;
+    MulMat4Row(g_1pCamSway, origProj, g_swayProj);
+    MulMat4Row(view, g_swayProj, g_swayViewProj);
+    return g_swayViewProj;
+}
 
 static void* GetWorldRenderViewSEH()
 {
@@ -1679,14 +1722,62 @@ static void HookRenderViewSEH(HMODULE rend)
                 VirtualProtect(&vt[7], sizeof(void*), old, &old);
             }
         }
-        Log("RenderView locked: vtbl=%p setFovHook=%p (smoothAdsFov=%d tau=%.3fs)",
-            g_rvVtbl, g_origRvSetFov, g_smoothAdsFov, g_adsFovTau);
+        // Hook RenderView::getProj (slot 27) & RenderView::getViewProj (slot 33) on flat-screen (never under RFX.dll/VR)
+        // for unified, zero-ghosting 1P BF4 weapon kinematics across ALL 1P shaders (weapon, hands, lights, muzzle)!
+        if (GetModuleHandleA("RFX.dll") == nullptr)
+        {
+            BYTE* getProj = (BYTE*)vt[27];
+            BYTE* getVp   = (BYTE*)vt[33];
+            if (getProj[0] == 0x56 && getProj[1] == 0x8B && getProj[2] == 0xF1 && getProj[3] == 0xE8 && vt[27] != (void*)&Hook_RvGetProj)
+            {
+                DWORD old = 0;
+                if (VirtualProtect(&vt[27], sizeof(void*), PAGE_READWRITE, &old))
+                {
+                    g_origRvGetProj = (RvGetMat_t)vt[27];
+                    vt[27] = (void*)&Hook_RvGetProj;
+                    VirtualProtect(&vt[27], sizeof(void*), old, &old);
+                }
+            }
+            if (getVp[0] == 0x56 && getVp[1] == 0x8B && getVp[2] == 0xF1 && getVp[3] == 0x80 && getVp[4] == 0xBE && vt[33] != (void*)&Hook_RvGetViewProj)
+            {
+                DWORD old = 0;
+                if (VirtualProtect(&vt[33], sizeof(void*), PAGE_READWRITE, &old))
+                {
+                    g_origRvGetViewProj = (RvGetMat_t)vt[33];
+                    vt[33] = (void*)&Hook_RvGetViewProj;
+                    VirtualProtect(&vt[33], sizeof(void*), old, &old);
+                }
+            }
+        }
+        Log("RenderView locked: vtbl=%p setFovHook=%p getProjHook=%p getVpHook=%p (smoothAdsFov=%d tau=%.3fs)",
+            g_rvVtbl, g_origRvSetFov, g_origRvGetProj, g_origRvGetViewProj, g_smoothAdsFov, g_adsFovTau);
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 }
 
-void FxPatch_SetWorldCameraPhase(bool /*inWorld*/) {}
+void FxPatch_SetWorldCameraPhase(bool inWorld)
+{
+    if (inWorld) g_1pSwayActive = false;
+}
+
+void FxPatch_Set1PSway(bool active, const float mCamSway[16])
+{
+    if (active && mCamSway)
+    {
+        memcpy(g_1pCamSway, mCamSway, 64);
+        g_1pSwayActive = true;
+    }
+    else
+    {
+        if (g_1pSwayActive && !g_rvSwayLogged && (g_rvProjHits > 0 || g_rvVpHits > 0))
+        {
+            g_rvSwayLogged = true;
+            Log("BF4 1P RenderView kinematics active: getProjHits=%u getViewProjHits=%u (unified zero-ghosting)", g_rvProjHits, g_rvVpHits);
+        }
+        g_1pSwayActive = false;
+    }
+}
 
 bool FxPatch_GetCameraMatrices(float outView[16], float outProj[16], float outCamPos[3])
 {
@@ -1697,7 +1788,7 @@ bool FxPatch_GetCameraMatrices(float outView[16], float outProj[16], float outCa
         void** vt = *(void***)rv;
         const float* c2w  = ((RvGetMat_t)vt[25])(rv);
         const float* view = ((RvGetMat_t)vt[26])(rv);
-        const float* proj = ((RvGetMat_t)vt[27])(rv);
+        const float* proj = g_origRvGetProj ? g_origRvGetProj(rv) : ((RvGetMat_t)vt[27])(rv);
         if (!c2w || !view || !proj) return false;
         memcpy(outView, view, 64);
         memcpy(outProj, proj, 64);

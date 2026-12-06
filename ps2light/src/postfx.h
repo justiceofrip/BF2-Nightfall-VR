@@ -59,6 +59,7 @@ void FxPatch_Install(IDirect3DDevice9* dev);
 void FxPatch_Report();
 void FxPatch_BoostLightLimits(bool force = false);
 void FxPatch_SetWorldCameraPhase(bool inWorld);
+void FxPatch_Set1PSway(bool active, const float mCamSway[16]);
 bool FxPatch_GetCameraMatrices(float outView[16], float outProj[16], float outCamPos[3]);
 struct TracerBeam
 {

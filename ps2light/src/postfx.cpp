@@ -75,6 +75,9 @@ struct Config
     // Scalable All-Maps Nightfall (procedural starfield/moon sky + moonlight world shaders + midnight fog)
     int   globalNight = 0;            // 0 = native (day maps stay day, 6 Nightfall maps stay night; press F8 live to toggle!), 1 = force night, 2 = auto night on all maps
     float nightBrightness = 1.0f;     // moonlight ambient brightness multiplier (0.5..2.0, live reload)
+    // 1:1 BF4 (Frostbite 3) unified RenderView 1P weapon kinematics (walk/sprint figure-8 sway, strafe tilt, mouse inertia, landing dip, recoil kick)
+    int   bf4Sway = 1;                // 1 = enabled (auto-disabled under RFX.dll / VR and in vehicles)
+    float bf4SwayScale = 1.0f;        // overall amplitude multiplier (live reload)
 } g_cfg;
 
 static FILETIME g_cfgTime;
@@ -102,8 +105,10 @@ void LoadConfig()
     I(deferredLights); F(spotIntensity); F(spotVolumetric);
     I(heightFog); F(fogDensity); F(fogHeight); F(fogFalloff); F(fogMax); F(fogR); F(fogG); F(fogB);
     I(globalNight); F(nightBrightness);
+    I(bf4Sway); F(bf4SwayScale);
     if (c.globalNight < 0) c.globalNight = 0; if (c.globalNight > 2) c.globalNight = 2;
     if (c.nightBrightness < 0.35f) c.nightBrightness = 0.35f; if (c.nightBrightness > 2.5f) c.nightBrightness = 2.5f;
+    if (c.bf4SwayScale < 0.0f) c.bf4SwayScale = 0.0f; if (c.bf4SwayScale > 2.5f) c.bf4SwayScale = 2.5f;
     if (c.lightGain < 1) c.lightGain = 1; if (c.lightGain > 16) c.lightGain = 16;
     if (c.lightGainFirstPerson < 1) c.lightGainFirstPerson = 1; if (c.lightGainFirstPerson > 16) c.lightGainFirstPerson = 16;
     if (c.glowGain < 1) c.glowGain = 1;   if (c.glowGain > 16) c.glowGain = 16;
@@ -495,6 +500,194 @@ static bool Invert4x4(const double m[16], float out[16])
     return true;
 }
 
+// ---- 1:1 BF4 (Frostbite 3) Unified RenderView 1P Weapon Kinematics
+// Computes a single rigid camera-space transform M_camSway applied to RenderView::getProj() & getViewProj()
+// ONLY during the 1P draw pass (between OnClear(D3DCLEAR_ZBUFFER) and FinishHdr). Because 100% of 1P passes
+// (rifle, hands/arms, optics, Z-prepass, additive light passes, muzzle flash) share this exact matrix,
+// ghosting is physically impossible while delivering authentic 60/120Hz BF4 walk/sprint sway, strafe tilt,
+// mouse-look inertia, landing weight dip, ADS breathing, and rearward Z-axis shoulder recoil kickback!
+static bool Compute1PCamSway(float mCam[16])
+{
+    static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    memcpy(mCam, kId, sizeof(kId));
+    if (!g_cfg.enabled || !g_cfg.bf4Sway || g_cfg.bf4SwayScale <= 0.01f) return false;
+    static int s_isVr = -1;
+    if (s_isVr < 0) s_isVr = (GetModuleHandleA("RFX.dll") != nullptr) ? 1 : 0;
+    if (s_isVr) return false;
+
+    float view[16], proj[16], camPos[3];
+    if (!FxPatch_GetCameraMatrices(view, proj, camPos)) return false;
+
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    static LARGE_INTEGER s_last = {};
+    static bool s_init = false;
+    static float s_prevRight[3] = {}, s_prevUp[3] = {}, s_prevPos[3] = {};
+    static float s_prevVy = 0.0f;
+    static float s_yawLag = 0, s_yawVel = 0, s_pitchLag = 0, s_pitchVel = 0;
+    static float s_strafe = 0, s_walkPhase = 0, s_moveSmooth = 0, s_sprintSmooth = 0, s_breathT = 0;
+    static float s_landY = 0, s_landVel = 0;
+    static float s_kickZ = 0, s_kickZVel = 0, s_kickPitch = 0, s_kickPVel = 0, s_kickRoll = 0, s_kickRVel = 0;
+    static unsigned s_rng = 0x9E3779B9u;
+
+    float rx = view[0], ry = view[4], rz = view[8];
+    float ux = view[1], uy = view[5], uz = view[9];
+    float fx = view[2], fy = view[6], fz = view[10];
+
+    float dt = s_init ? (float)((double)(now.QuadPart - s_last.QuadPart) / (double)freq.QuadPart) : 0.016f;
+    s_last = now;
+    if (!s_init || dt > 0.15f)
+    {
+        s_init = true;
+        s_prevRight[0] = rx; s_prevRight[1] = ry; s_prevRight[2] = rz;
+        s_prevUp[0] = ux;    s_prevUp[1] = uy;    s_prevUp[2] = uz;
+        s_prevPos[0] = camPos[0]; s_prevPos[1] = camPos[1]; s_prevPos[2] = camPos[2];
+        s_prevVy = 0.0f;
+        FxPatch_ConsumeLocalShots();
+        return false;
+    }
+    if (dt < 0.001f) dt = 0.001f;
+    if (dt > 0.05f) dt = 0.05f;
+
+    bool inVeh = FxPatch_IsCamInVehicle(camPos, true);
+    if (inVeh)
+    {
+        s_prevRight[0] = rx; s_prevRight[1] = ry; s_prevRight[2] = rz;
+        s_prevUp[0] = ux;    s_prevUp[1] = uy;    s_prevUp[2] = uz;
+        s_prevPos[0] = camPos[0]; s_prevPos[1] = camPos[1]; s_prevPos[2] = camPos[2];
+        s_prevVy = 0.0f;
+        FxPatch_ConsumeLocalShots();
+        return false;
+    }
+
+    // ADS blend: 0 = hipfire (proj[5] ~ 1.46-1.65), 1 = ADS (proj[5] >= 2.20)
+    float ads = (proj[5] - 1.66f) / 0.60f;
+    if (ads < 0.0f) ads = 0.0f;
+    if (ads > 1.0f) ads = 1.0f;
+    float sc = g_cfg.bf4SwayScale;
+
+    // 1. Mouse-look inertia (critically damped 2nd-order Frostbite spring around shoulder)
+    float dYaw = fx * s_prevRight[0] + fy * s_prevRight[1] + fz * s_prevRight[2];
+    float dPitch = fx * s_prevUp[0] + fy * s_prevUp[1] + fz * s_prevUp[2];
+    if (dYaw > 0.30f) dYaw = 0.30f; if (dYaw < -0.30f) dYaw = -0.30f;
+    if (dPitch > 0.30f) dPitch = 0.30f; if (dPitch < -0.30f) dPitch = -0.30f;
+
+    float yawTarget = -dYaw / dt * 0.028f;
+    float pitchTarget = -dPitch / dt * 0.022f;
+    if (yawTarget > 0.14f) yawTarget = 0.14f; if (yawTarget < -0.14f) yawTarget = -0.14f;
+    if (pitchTarget > 0.10f) pitchTarget = 0.10f; if (pitchTarget < -0.10f) pitchTarget = -0.10f;
+
+    const float wLook = 14.5f, zLook = 0.78f;
+    s_yawVel += (wLook * wLook * (yawTarget - s_yawLag) - 2.0f * zLook * wLook * s_yawVel) * dt;
+    s_yawLag += s_yawVel * dt;
+    s_pitchVel += (wLook * wLook * (pitchTarget - s_pitchLag) - 2.0f * zLook * wLook * s_pitchVel) * dt;
+    s_pitchLag += s_pitchVel * dt;
+
+    // 2. Locomotion: BF4 figure-8 walk sway, tactical sprint cant + stride swing, strafe bank tilt, landing weight dip
+    float vx = (camPos[0] - s_prevPos[0]) / dt;
+    float vy = (camPos[1] - s_prevPos[1]) / dt;
+    float vz = (camPos[2] - s_prevPos[2]) / dt;
+    float vRight = vx * rx + vy * ry + vz * rz;
+    float vFwd = vx * fx + vy * fy + vz * fz;
+    float hSpeed = sqrtf(vRight * vRight + vFwd * vFwd);
+    if (hSpeed > 12.0f || fabsf(vy) > 18.0f) { hSpeed = 0.0f; vy = 0.0f; vRight = 0.0f; } // respawn guard
+
+    // Touchdown / jump landing dip impulse
+    if (s_prevVy < -1.8f && (vy - s_prevVy) > 2.0f)
+    {
+        float impact = (vy - s_prevVy) * 0.16f;
+        if (impact > 0.65f) impact = 0.65f;
+        s_landVel -= impact * sc;
+    }
+    const float wLand = 18.0f, zLand = 0.70f;
+    s_landVel += (-wLand * wLand * s_landY - 2.0f * zLand * wLand * s_landVel) * dt;
+    s_landY += s_landVel * dt;
+    if (s_landY < -0.045f) s_landY = -0.045f; if (s_landY > 0.025f) s_landY = 0.025f;
+
+    float moveGoal = (hSpeed > 0.30f) ? min(hSpeed / 3.6f, 1.0f) : 0.0f;
+    float sprintGoal = (hSpeed > 4.3f && ads < 0.15f) ? min((hSpeed - 4.2f) / 1.6f, 1.0f) : 0.0f;
+    float sAlpha = 1.0f - expf(-dt * 9.0f);
+    s_moveSmooth += (moveGoal - s_moveSmooth) * sAlpha;
+    s_sprintSmooth += (sprintGoal - s_sprintSmooth) * (1.0f - expf(-dt * 7.5f));
+    s_walkPhase += dt * (6.8f + 3.4f * s_sprintSmooth) * (0.25f + 0.75f * s_moveSmooth);
+    if (s_walkPhase > 62.83185f) s_walkPhase -= 62.83185f;
+
+    float strafeGoal = max(-1.0f, min(1.0f, vRight / 3.5f));
+    s_strafe += (strafeGoal - s_strafe) * (1.0f - expf(-dt * 10.0f));
+
+    // 3. Subtle BF4 ADS breathing sway
+    s_breathT += dt;
+    float breathAmp = ads * (1.0f - 0.5f * s_moveSmooth) * sc;
+    float breathX = sinf(s_breathT * 1.45f) * 0.0014f * breathAmp;
+    float breathY = sinf(s_breathT * 2.90f) * 0.0010f * breathAmp;
+
+    // 4. Rearward Z-axis shoulder recoil kickback + muzzle pitch/roll rattle on every shot
+    int shots = FxPatch_ConsumeLocalShots();
+    if (shots > 0)
+    {
+        if (shots > 3) shots = 3;
+        s_rng = s_rng * 1664525u + 1013904223u;
+        float rSign = ((s_rng >> 24) & 1) ? 1.0f : -1.0f;
+        float rMag = 0.65f + 0.35f * (float)((s_rng >> 16) & 255) / 255.0f;
+        float adsKick = 1.0f - 0.35f * ads;
+        s_kickZVel -= 0.85f * adsKick * sc * (float)shots;
+        s_kickPVel += 0.58f * adsKick * sc * (float)shots;
+        s_kickRVel += rSign * rMag * 0.62f * adsKick * sc;
+    }
+    const float wKick = 28.0f, zKick = 0.68f;
+    s_kickZVel += (-wKick * wKick * s_kickZ - 2.0f * zKick * wKick * s_kickZVel) * dt;
+    s_kickZ += s_kickZVel * dt;
+    if (s_kickZ < -0.055f) s_kickZ = -0.055f; if (s_kickZ > 0.015f) s_kickZ = 0.015f;
+    s_kickPVel += (-wKick * wKick * s_kickPitch - 2.0f * zKick * wKick * s_kickPVel) * dt;
+    s_kickPitch += s_kickPVel * dt;
+    if (s_kickPitch > 0.075f) s_kickPitch = 0.075f; if (s_kickPitch < -0.025f) s_kickPitch = -0.025f;
+    s_kickRVel += (-25.0f * 25.0f * s_kickRoll - 2.0f * 0.64f * 25.0f * s_kickRVel) * dt;
+    s_kickRoll += s_kickRVel * dt;
+    if (s_kickRoll > 0.07f) s_kickRoll = 0.07f; if (s_kickRoll < -0.07f) s_kickRoll = -0.07f;
+
+    // Combine hipfire vs tightened ADS (steady readable sights + tactile BF4 movement)
+    float adsDamp = 1.0f - 0.76f * ads;
+    float bobDamp = 1.0f - 0.84f * ads;
+    float sinP = sinf(s_walkPhase);
+    float cos2P = cosf(s_walkPhase * 2.0f);
+
+    float bobX    = sinP  * (0.022f + 0.022f * s_sprintSmooth) * s_moveSmooth * bobDamp * sc;
+    float bobY    = cos2P * (0.010f + 0.012f * s_sprintSmooth) * s_moveSmooth * bobDamp * sc;
+    float bobRoll = sinP  * (0.036f + 0.040f * s_sprintSmooth) * s_moveSmooth * bobDamp * sc;
+    float bobYaw  = sinP  * (0.024f + 0.026f * s_sprintSmooth) * s_moveSmooth * bobDamp * sc;
+
+    float sprintAmt = s_sprintSmooth * (1.0f - ads) * sc;
+    float yaw   = (s_yawLag * adsDamp * sc) + bobYaw + breathX * 1.1f - sprintAmt * 0.15f;
+    float pitch = (s_pitchLag * adsDamp * sc) + s_kickPitch + breathY * 1.1f + s_landY * 1.4f - sprintAmt * 0.075f;
+    float roll  = ((-s_yawLag * 0.65f + s_strafe * 0.078f) * adsDamp * sc) + bobRoll + s_kickRoll + sprintAmt * 0.20f;
+    float tx    = (s_yawLag * 0.032f - s_strafe * 0.016f) * adsDamp * sc + bobX + breathX - sprintAmt * 0.020f;
+    float ty    = (s_pitchLag * 0.024f * adsDamp * sc) + bobY + breathY + s_landY * (1.0f - 0.6f * ads) - sprintAmt * 0.026f;
+    float tz    = s_kickZ;
+
+    // Pivot rotations around the shoulder/stock point (pivotZ = 0.24m ahead of eye in camera space)
+    const float pz = 0.24f;
+    float cy = cosf(yaw), sy = sinf(yaw);
+    float cp = cosf(pitch), spN = -sinf(pitch);
+    float cr = cosf(roll), sr = sinf(roll);
+    float r00 = cr * cy + sr * spN * sy,   r01 = sr * cp,   r02 = -cr * sy + sr * spN * cy;
+    float r10 = -sr * cy + cr * spN * sy,  r11 = cr * cp,   r12 = sr * sy + cr * spN * cy;
+    float r20 = cp * sy,                   r21 = -spN,      r22 = cp * cy;
+    mCam[0]  = r00; mCam[1]  = r01; mCam[2]  = r02; mCam[3]  = 0.0f;
+    mCam[4]  = r10; mCam[5]  = r11; mCam[6]  = r12; mCam[7]  = 0.0f;
+    mCam[8]  = r20; mCam[9]  = r21; mCam[10] = r22; mCam[11] = 0.0f;
+    mCam[12] = tx - pz * r20;
+    mCam[13] = ty - pz * r21;
+    mCam[14] = tz + pz - pz * r22;
+    mCam[15] = 1.0f;
+
+    s_prevRight[0] = rx; s_prevRight[1] = ry; s_prevRight[2] = rz;
+    s_prevUp[0] = ux;    s_prevUp[1] = uy;    s_prevUp[2] = uz;
+    s_prevPos[0] = camPos[0]; s_prevPos[1] = camPos[1]; s_prevPos[2] = camPos[2];
+    s_prevVy = vy;
+    return true;
+}
+
 // INTZ screen-space deferred vehicle SpotLights + PS2 atmospheric height fog.
 // Runs directly onto the MSAA FP16 scene target (ds.hdr) using premultiplied alpha blend
 // (SRCBLEND=ONE, DESTBLEND=INVSRCALPHA) so 8x MSAA edges stay 100% sharp and all deferred
@@ -807,6 +1000,7 @@ static void ReleaseHdr(DeviceState& ds)
 // Finish the HDR part of the frame: tone map the FP16 scene into the backbuffer and draw the rest there.
 static void FinishHdr(IDirect3DDevice9* d, DeviceState& ds, const char* why)
 {
+    FxPatch_Set1PSway(false, nullptr);
     if (!ds.frame.active || ds.frame.postDone) return;
     bool is3D = (int)ds.frame.zDraws >= g_cfg.minSceneDraws;
     // Fallback for vehicle / turret / free-camera frames (where BF2 does not issue a 1P weapon depth-clear)
@@ -1179,6 +1373,7 @@ void OnPresent(IDirect3DDevice9* d)
 
 void OnReset(IDirect3DDevice9* d)
 {
+    FxPatch_Set1PSway(false, nullptr);
     FxPatch_ClearActiveVehicles();
     auto it = g_dev.find(d);
     if (it == g_dev.end()) return;
@@ -1288,6 +1483,11 @@ void OnClear(IDirect3DDevice9* d, DWORD flags, D3DCOLOR color, DWORD rects)
     if (!(flags & D3DCLEAR_TARGET) && (flags & D3DCLEAR_ZBUFFER) && ds.frame.active && ds.rt0 == ds.hdr && ds.frame.lightBufDone)
     {
         if (!ds.frame.firstPerson && !ds.frame.deferredDone) RunDeferredLights(d, ds, true);
+        if (!ds.frame.firstPerson)
+        {
+            float mCam[16];
+            if (Compute1PCamSway(mCam)) FxPatch_Set1PSway(true, mCam);
+        }
         ds.frame.firstPerson = true;
         FxPatch_SetWorldCameraPhase(false);
     }

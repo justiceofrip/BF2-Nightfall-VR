@@ -158,20 +158,37 @@ def classify(wname):
 
 
 def patch_anim1p(inc_text, prof, new_reload=None):
-    """Upgrade stock 1P AnimationSystem1p.inc for smooth modern BC2/BF3/BF4 weapon feel:
+    """Upgrade stock 1P AnimationSystem1p.inc for 1:1 BF4 (Frostbite 3) weapon feel:
     - True smooth 3D raise-from-hip-to-eye ADS via animationTrigger.fadeInTime on Trigger zoom
-      (matching USPIS_92FS!) and removing the janky 2-frame zoomTransition snap stub!
-    - Live 3D cameraSpring weight/parallax BOTH in hipfire AND ADS (zero white-noise jerking!)
-    - Natural (not fast-forwarded!) reload & deploy pacing + crisp abruptPlayback on zoom_fire"""
-    sp = prof["spring"]
+      and removing the janky 2-frame zoomTransition snap stub.
+    - Replace BF2's rigid 2005 walk-bob loops (run / zoom_run) with clean stand / zoom_stand poses
+      so PS2Light's 60/120Hz RenderView BF4 kinematics drives 100% of smooth figure-8 walking sway,
+      strafe bank tilt, mouse-look inertia, landing weight dip, and recoil kickback (zero ghosting!).
+    - Subtle cameraSpring complement + natural reload/deploy pacing + crisp abruptPlayback on zoom_fire."""
+    # Pre-scan to find this weapon's exact stand & zoom_stand animation paths
+    stand_anim = None
+    zoom_stand_anim = None
+    scan_bundle = None
+    for raw in inc_text.splitlines():
+        lo = raw.strip().lower()
+        if lo.startswith("animationsystem.createbundle "):
+            scan_bundle = lo.split(None, 1)[1].strip()
+        elif lo.startswith("animationbundle.addanimation "):
+            apath = raw.strip().split(None, 1)[1].strip()
+            if scan_bundle == "still" and stand_anim is None:
+                stand_anim = apath
+            elif scan_bundle == "zoom_still" and zoom_stand_anim is None:
+                zoom_stand_anim = apath
+
+    # Subtle native spring complement (RenderView BF4 kinematics supplies the full 120Hz Frostbite sway/bob/kick)
     spring_block = [
         "animationSystem.cameraSpring.use 1",
-        f"animationSystem.cameraSpring.amplitude {sp['amp']}",
-        f"animationSystem.cameraSpring.zoomDamping {sp['damp']}",
-        f"animationSystem.cameraSpring.stiffness {sp['stiff']}",
-        f"animationSystem.cameraSpring.move {sp['move']}",
-        f"animationSystem.cameraSpring.look {sp['look']}",
-        f"animationSystem.cameraSpring.fire {sp['fire']}",
+        "animationSystem.cameraSpring.amplitude 0.014/0.010/0.022",
+        "animationSystem.cameraSpring.zoomDamping 2.60/2.60/1.00",
+        "animationSystem.cameraSpring.stiffness 12/12/14",
+        "animationSystem.cameraSpring.move 0.9/0.7/0.9",
+        "animationSystem.cameraSpring.look 0.5/0.4",
+        "animationSystem.cameraSpring.fire 2/4/24",
     ]
 
     lines = inc_text.splitlines()
@@ -280,6 +297,12 @@ def patch_anim1p(inc_text, prof, new_reload=None):
 
         if cur_bundle in ("deploy", "run", "sprint", "zoom_run") and lo.startswith("animationbundle.fadeouttime "):
             out.append("animationBundle.fadeOutTime 0.16")
+            continue
+        if cur_bundle == "run" and stand_anim and lo.startswith("animationbundle.addanimation "):
+            out.append(f"animationBundle.addAnimation {stand_anim}")
+            continue
+        if cur_bundle == "zoom_run" and zoom_stand_anim and lo.startswith("animationbundle.addanimation "):
+            out.append(f"animationBundle.addAnimation {zoom_stand_anim}")
             continue
         if cur_bundle == "zoom_still" and lo.startswith("animationbundle.addanimation "):
             out.append(f"animationBundle.fadeInTime {prof['tozoomLen'] * 0.85:.2f}")
