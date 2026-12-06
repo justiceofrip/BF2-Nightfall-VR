@@ -58,7 +58,7 @@ fopen_t g_origFopen;
 CreateDirectoryA_t g_origCreateDirectoryA;
 IDirect3DDevice9* g_dev;
 int g_mode = 1;            // shaderPatch from the ini (read once at install)
-const char* kCacheDir = "cache_ps2light_v18";   // v18: exact near-plane-independent BF4 1P kinematics across ALL 1P shaders (BM, BMZOnly, BMadd, SM, SkinnedMesh_r3x0)
+const char* kCacheDir = "cache_ps2light_v19";   // v19: 100% zero-ghosting 1P shaders (all BF4 walk/sprint/sway runs natively in 3D .baf skeleton + cameraSpring)
 unsigned g_stat[3], g_unchanged, g_origFailed;
 
 const char* kHelper =
@@ -589,60 +589,12 @@ void PatchGlobalNight(std::string& s, unsigned& count)
     }
 }
 
-// 1:1 BF4 (Frostbite 3) 1P weapon + hands kinematics injected across ALL 1P mesh shaders
-// (RaShaderBM, RaShaderBMZOnly, RaShaderBMadditive, RaShaderSM, SkinnedMesh_r3x0, BundledMesh).
-// Recovers exact camera-space (x,y,z) directly from clip-space HPos using (1/fx, 1/fy, fx, fy)
-// so it is 100% independent of BF2's 1P near-plane (zero Inv(Proj) warp!) and uses explicit
-// dot-product rows in c248..c251 (zero row_major/column_major mismatch, zero ghosting!).
-static const char* k1pSwayHelper =
-    "float4 ps2l_1pX : register(c248);\n"
-    "float4 ps2l_1pY : register(c249);\n"
-    "float4 ps2l_1pZ : register(c250);\n"
-    "float4 ps2l_1pP : register(c251);\n"
-    "float4 ps2l_apply1p(float4 h)\n"
-    "{\n"
-    "    float4 p = float4(h.x * ps2l_1pP.x, h.y * ps2l_1pP.y, h.w, 1.0);\n"
-    "    float nx = dot(p, ps2l_1pX);\n"
-    "    float ny = dot(p, ps2l_1pY);\n"
-    "    float nz = dot(p, ps2l_1pZ);\n"
-    "    return float4(nx * ps2l_1pP.z, ny * ps2l_1pP.w, h.z + (nz - h.w), nz);\n"
-    "}\n\n";
-
-static void Patch1PSway(std::string& s, unsigned& count)
-{
-    if (s.find("ps2l_apply1p") != std::string::npos) return;
-    bool hit = false;
-    // 1. RaShaderBM.fx & RaShaderBMZOnly.fx (1P weapon base pass, pointlight pass, Z-prepass)
-    hit |= ReplaceAll(s, "Out.HPos = mul(getWorldPos(input), ViewProjection);",
-                         "Out.HPos = ps2l_apply1p(mul(getWorldPos(input), ViewProjection));", count);
-    // 2. RaShaderBMadditive.fx (1P additive passes)
-    hit |= ReplaceAll(s, "Out.Pos\t= mul(Out.Pos, ViewProjection);",
-                         "Out.Pos = ps2l_apply1p(mul(Out.Pos, ViewProjection));", count);
-    // 3. RaShaderSM.fx (1P/3P RaShader skinned meshes)
-    hit |= ReplaceAll(s, "Out.Pos = mul(objSpacePosition, WorldViewProjection);",
-                         "Out.Pos = ps2l_apply1p(mul(objSpacePosition, WorldViewProjection));", count);
-    // 4. SkinnedMesh_r3x0.fx (1P hands, gloves, sleeves — all 4 VS functions!)
-    hit |= ReplaceAll(s, "outdata.Pos = mul(pos4, mWorldViewProj);",
-                         "outdata.Pos = ps2l_apply1p(mul(pos4, mWorldViewProj));", count);
-    // 5. BundledMesh.fx & BundledMesh_r3x0.fx (legacy/fallback 1P weapon passes)
-    hit |= ReplaceAll(s, "Out.HPos = mul(vec4(Pos.xyz, 1.0f), ViewProj);",
-                         "Out.HPos = ps2l_apply1p(mul(vec4(Pos.xyz, 1.0f), ViewProj));", count);
-    if (hit)
-    {
-        // Promote vs_1_1 -> vs_2_0 immediately so c248..c251 registers are valid on first compile attempt!
-        static const std::regex vs1("(\\bcompile\\s+)vs_1_1\\b");
-        s = std::regex_replace(s, vs1, "$1vs_2_0");
-        s.insert(0, k1pSwayHelper);
-    }
-}
-
 std::string PatchText(const std::string& src, int tier, unsigned& count)
 {
     std::string s = src;
     PatchParticles(s, count);
     PatchWrapBounce(s, count);
     PatchGlobalNight(s, count);
-    Patch1PSway(s, count);
     size_t pos = 0;
     static const std::regex one("^1(\\.0*)?f?$");
     for (;;)

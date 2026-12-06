@@ -24,6 +24,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import nf_gunplay  # noqa: E402
+import bf4_baf     # noqa: E402
 
 # --------------------------------------------------------------------------- 1:1 BF4 (Sym.gg) Class Baselines
 # BF4 Assault Rifles (5.56): 24.5 -> 18 dmg (8m-55m), 0.20 deg ADS stand, 0.80 deg ADS move, 0.09 SIPS, 15 deg/s decay
@@ -240,20 +241,25 @@ def main():
     clizips = [os.path.join(bf2_mod, "Objects_client.zip"), os.path.join(bf2_mod, "Booster_client.zip")]
     comm_srv = os.path.join(bf2_mod, "Common_server.zip")
 
-    # Index stock 1P AnimationSystem1p.inc files
+    # Index stock 1P AnimationSystem1p.inc and 1P .baf files
     cli_inc = {}
+    cli_baf = {}
     for zp in clizips:
         if not os.path.exists(zp):
             continue
         with zipfile.ZipFile(zp) as z:
             for n in z.namelist():
-                if n.lower().endswith("animationsystem1p.inc") and n.lower().startswith("weapons/handheld/"):
-                    cli_inc[n.lower()] = (n, z.read(n).decode("latin1", "ignore"))
+                lo = n.lower()
+                if lo.startswith("weapons/handheld/") and lo.endswith("animationsystem1p.inc"):
+                    cli_inc[lo] = (n, z.read(n).decode("latin1", "ignore"))
+                elif lo.startswith("weapons/handheld/") and lo.endswith(".baf"):
+                    cli_baf[lo] = (n, z.read(n))
 
     srv_files = {}
     cli_files = {}
     seen_w = set()
     tuned = 0
+    gen_bafs = 0
 
     for zp in objzips:
         if not os.path.exists(zp):
@@ -287,7 +293,7 @@ def main():
 
                     srv_files[n] = (t + build_bf4_tweak_append(wname, proj, p, new_reload)).encode("latin1")
 
-                    # Patch matching 1P AnimationSystem1p.inc in-place inside BF4_client.zip!
+                    # Patch matching 1P AnimationSystem1p.inc AND generate native 3D BF4 .baf walk/sprint/ADS-walk cycles!
                     ma = re.search(r"ObjectTemplate\.animationSystem1P (\S+)", t)
                     if ma:
                         a_path = ma.group(1).replace("\\", "/")
@@ -296,6 +302,37 @@ def main():
                             orig_name, inc_txt = cli_inc[rel_key]
                             patched_inc = nf_gunplay.patch_anim1p(inc_txt, p, new_reload=new_reload)
                             cli_files[orig_name] = patched_inc.encode("latin1")
+
+                            bmap = nf_gunplay.extract_bundle_bafs(inc_txt)
+                            wscale = nf_gunplay.WEIGHT_SCALES.get(cls, 1.0)
+
+                            def _baf_key(bp):
+                                s = bp.replace("\\", "/")
+                                return s[len("Objects/"):].lower() if s.lower().startswith("objects/") else s.lower()
+
+                            sk = _baf_key(bmap["still"]) if "still" in bmap else None
+                            zk = _baf_key(bmap["zoom_still"]) if "zoom_still" in bmap else None
+                            stand_b = cli_baf[sk][1] if (sk and sk in cli_baf) else None
+                            zstand_b = cli_baf[zk][1] if (zk and zk in cli_baf) else None
+
+                            if stand_b:
+                                for bname, mode, nf in (("run", "walk", 30), ("sprint", "sprint", 30), ("still", "idle", 48)):
+                                    if bname in bmap:
+                                        tk = _baf_key(bmap[bname])
+                                        if tk in cli_baf:
+                                            orig_baf_name = cli_baf[tk][0]
+                                            out_b = bf4_baf.make_bf4_cycle(stand_b, mode, nframes=nf, weight_scale=wscale)
+                                            bf4_baf.parse_baf(out_b)  # strict self-check every generated .baf!
+                                            cli_files[orig_baf_name] = out_b
+                                            gen_bafs += 1
+                            if zstand_b and "zoom_run" in bmap:
+                                tk = _baf_key(bmap["zoom_run"])
+                                if tk in cli_baf:
+                                    orig_baf_name = cli_baf[tk][0]
+                                    out_b = bf4_baf.make_bf4_cycle(zstand_b, "zoom_walk", nframes=30, weight_scale=wscale)
+                                    bf4_baf.parse_baf(out_b)
+                                    cli_files[orig_baf_name] = out_b
+                                    gen_bafs += 1
                     tuned += 1
 
                 # 2. Soldier sprint & responsiveness (.tweak)
@@ -423,7 +460,7 @@ def main():
     )
 
     print(f"BUILT {dst_mod}")
-    print(f"  Tuned firearms : {tuned} (server tweaks: {len(srv_files)}, 1P anims: {len(cli_files)}, materials: {len(comm_files)})")
+    print(f"  Tuned firearms : {tuned} (server tweaks: {len(srv_files)}, 1P client files: {len(cli_files)}, BF4 .baf anims: {gen_bafs}, materials: {len(comm_files)})")
     print(f"  1-click launch : {bat_path}")
 
 

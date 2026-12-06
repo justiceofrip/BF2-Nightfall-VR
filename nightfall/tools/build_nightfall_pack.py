@@ -345,8 +345,9 @@ def build_one(game_dir, src_name, dst_name, display_name, briefing, index, mesh,
     gunplay_txt, anim1p_files, _ = nf_gunplay.generate(objzips, clizips, level_name=dst_name)
     server[nf_dir + "NF_Gunplay.con"] = gunplay_txt.encode("latin1")
     for rel_path, content in anim1p_files.items():
-        raw_inc = content.encode("latin1")
-        server[rel_path] = raw_inc
+        raw_inc = content if isinstance(content, bytes) else content.encode("latin1")
+        if rel_path.lower().endswith(".inc"):
+            server[rel_path] = raw_inc
         client[rel_path] = raw_inc
     run_lines.append("run Nightfall/NF_Gunplay.con")
 

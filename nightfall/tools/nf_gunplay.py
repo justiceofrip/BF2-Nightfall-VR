@@ -16,8 +16,35 @@ This generates Nightfall/NF_Gunplay.con (100% map-local -- never modifies stock 
   - Modern BF3/BF4 TTK (~240-320ms on ARs/SMGs: 4-shot close / 5-shot long, 2-shot headshots).
   - Responsive soldier acceleration, counter-strafing, stance transitions, and fluid sprint.
 """
+import os
 import re
+import sys
 import zipfile
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import bf4_baf  # noqa: E402
+
+WEIGHT_SCALES = {
+    "pistol": 0.78, "smg": 0.85, "carbine": 0.96, "ar_556": 1.00,
+    "ar_762": 1.10, "shotgun": 1.12, "dmr": 1.12, "sniper": 1.18,
+    "sniper_50": 1.25, "lmg_light": 1.20, "lmg_heavy": 1.28,
+}
+
+
+def extract_bundle_bafs(inc_text):
+    """Return dict mapping bundle name ('still', 'run', 'sprint', 'zoom_still', 'zoom_run') -> original .baf path."""
+    res = {}
+    cur = None
+    for raw in inc_text.splitlines():
+        lo = raw.strip().lower()
+        if lo.startswith("animationsystem.createbundle "):
+            cur = lo.split(None, 1)[1].strip()
+        elif lo.startswith("animationbundle.addanimation ") and cur in ("still", "run", "sprint", "zoom_still", "zoom_run"):
+            if cur not in res:
+                res[cur] = raw.strip().split(None, 1)[1].strip()
+    return res
 
 
 PROFILES = {
@@ -157,39 +184,27 @@ def classify(wname):
     return None
 
 
-def patch_anim1p(inc_text, prof, new_reload=None):
+def patch_anim1p(inc_text, prof, new_reload=None, baf_remap=None):
     """Upgrade stock 1P AnimationSystem1p.inc for 1:1 BF4 (Frostbite 3) weapon feel:
     - True smooth 3D raise-from-hip-to-eye ADS via animationTrigger.fadeInTime on Trigger zoom
       and removing the janky 2-frame zoomTransition snap stub.
-    - Replace BF2's rigid 2005 walk-bob loops (run / zoom_run) with clean stand / zoom_stand poses
-      so PS2Light's 60/120Hz RenderView BF4 kinematics drives 100% of smooth figure-8 walking sway,
-      strafe bank tilt, mouse-look inertia, landing weight dip, and recoil kickback (zero ghosting!).
-    - Subtle cameraSpring complement + natural reload/deploy pacing + crisp abruptPlayback on zoom_fire."""
-    # Pre-scan to find this weapon's exact stand & zoom_stand animation paths
-    stand_anim = None
-    zoom_stand_anim = None
-    scan_bundle = None
-    for raw in inc_text.splitlines():
-        lo = raw.strip().lower()
-        if lo.startswith("animationsystem.createbundle "):
-            scan_bundle = lo.split(None, 1)[1].strip()
-        elif lo.startswith("animationbundle.addanimation "):
-            apath = raw.strip().split(None, 1)[1].strip()
-            if scan_bundle == "still" and stand_anim is None:
-                stand_anim = apath
-            elif scan_bundle == "zoom_still" and zoom_stand_anim is None:
-                zoom_stand_anim = apath
-
-    # Subtle native spring complement (RenderView BF4 kinematics supplies the full 120Hz Frostbite sway/bob/kick)
+    - Native 3D BF4 figure-8 walk, across-the-chest tactical sprint, and steady ADS walk .baf cycles
+      with BF4 cycle timings (walk 0.74s, sprint 0.54s, ADS walk 0.78s) and silky fadeIn/fadeOut.
+    - Full weighty native cameraSpring for mouse-look inertia, strafe weight, and Z-axis recoil kick (zero ghosting!)."""
+    sp = prof["spring"]
     spring_block = [
         "animationSystem.cameraSpring.use 1",
-        "animationSystem.cameraSpring.amplitude 0.014/0.010/0.022",
-        "animationSystem.cameraSpring.zoomDamping 2.60/2.60/1.00",
-        "animationSystem.cameraSpring.stiffness 12/12/14",
-        "animationSystem.cameraSpring.move 0.9/0.7/0.9",
-        "animationSystem.cameraSpring.look 0.5/0.4",
-        "animationSystem.cameraSpring.fire 2/4/24",
+        f"animationSystem.cameraSpring.amplitude {sp['amp']}",
+        f"animationSystem.cameraSpring.zoomDamping {sp['damp']}",
+        f"animationSystem.cameraSpring.stiffness {sp['stiff']}",
+        f"animationSystem.cameraSpring.move {sp['move']}",
+        f"animationSystem.cameraSpring.look {sp['look']}",
+        f"animationSystem.cameraSpring.fire {sp['fire']}",
     ]
+    remap_lo = {k.lower().replace("\\", "/"): v for k, v in (baf_remap or {}).items()}
+    anim_lengths = {"deploy": prof["deployLen"], "run": 0.740, "sprint": 0.540, "zoom_run": 0.780}
+    if new_reload is not None:
+        anim_lengths["reload"] = new_reload
 
     lines = inc_text.splitlines()
     out = []
@@ -197,24 +212,31 @@ def patch_anim1p(inc_text, prof, new_reload=None):
     cur_anim = None
     cur_bundle = None
     cur_trigger = None
-    deploy_len_set = False
-    reload_len_set = False
+    anim_len_set = False
     zf_abrupt_set = False
     zf_fadein_set = False
+    bundle_fadein_set = False
     zoom_trig_fade_set = False
 
+    def remap_line(line):
+        if not remap_lo:
+            return line
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            key = parts[1].strip().replace("\\", "/").lower()
+            if key in remap_lo:
+                return f"{parts[0]} {remap_lo[key]}"
+        return line
+
     def flush_anim():
-        nonlocal cur_anim, deploy_len_set, reload_len_set
-        if cur_anim == "deploy" and not deploy_len_set:
-            out.append(f"animationManager.length {prof['deployLen']:.3f}")
-        elif cur_anim == "reload" and new_reload is not None and not reload_len_set:
-            out.append(f"animationManager.length {new_reload:.3f}")
+        nonlocal cur_anim, anim_len_set
+        if cur_anim in anim_lengths and not anim_len_set:
+            out.append(f"animationManager.length {anim_lengths[cur_anim]:.3f}")
         cur_anim = None
-        deploy_len_set = False
-        reload_len_set = False
+        anim_len_set = False
 
     def flush_bundle():
-        nonlocal cur_bundle, zf_abrupt_set, zf_fadein_set
+        nonlocal cur_bundle, zf_abrupt_set, zf_fadein_set, bundle_fadein_set
         if cur_bundle == "zoom_fire":
             if not zf_abrupt_set:
                 out.append("animationBundle.abruptPlayback 1")
@@ -223,6 +245,7 @@ def patch_anim1p(inc_text, prof, new_reload=None):
         cur_bundle = None
         zf_abrupt_set = False
         zf_fadein_set = False
+        bundle_fadein_set = False
 
     def flush_trigger():
         nonlocal cur_trigger, zoom_trig_fade_set
@@ -241,11 +264,17 @@ def patch_anim1p(inc_text, prof, new_reload=None):
 
         if lo.startswith("animationsystem.createanimation "):
             flush_anim()
-            out.append(ln)
+            out.append(remap_line(ln))
             if "deploy.baf" in lo:
                 cur_anim = "deploy"
             elif "reload.baf" in lo and "reload_start" not in lo and "reload_end" not in lo:
                 cur_anim = "reload"
+            elif "zoom_run.baf" in lo:
+                cur_anim = "zoom_run"
+            elif "sprint.baf" in lo:
+                cur_anim = "sprint"
+            elif "_run.baf" in lo:
+                cur_anim = "run"
             continue
 
         if lo.startswith("animationsystem.createbundle "):
@@ -262,14 +291,11 @@ def patch_anim1p(inc_text, prof, new_reload=None):
             parts = lo.split()
             cur_trigger = parts[-1] if len(parts) >= 3 else ""
             if cur_trigger == "zoom":
-                # Fix stock BF2 bug: reloading while ADS fires message 2 before Trigger normal becomes
-                # active, skipping the reload animation. Add a reload trigger under Trigger zoom too!
                 out.append("animationSystem.createTrigger MessageTrigger zoom_reload")
                 out.append("animationTrigger.addBundle reload")
                 out.append("animationTrigger.message 2")
                 out.append("")
                 out.append(ln)
-                # Smooth 3D skeletal interpolation from hip pose up to eye (identical to USPIS_92FS!)
                 out.append(f"animationTrigger.fadeInTime {prof['tozoomLen']:.2f}")
                 out.append("animationTrigger.addChild zoom_reload")
                 zoom_trig_fade_set = True
@@ -277,13 +303,9 @@ def patch_anim1p(inc_text, prof, new_reload=None):
             out.append(ln)
             continue
 
-        if cur_anim == "deploy" and lo.startswith("animationmanager.length "):
-            out.append(f"animationManager.length {prof['deployLen']:.3f}")
-            deploy_len_set = True
-            continue
-        if cur_anim == "reload" and new_reload is not None and lo.startswith("animationmanager.length "):
-            out.append(f"animationManager.length {new_reload:.3f}")
-            reload_len_set = True
+        if cur_anim in anim_lengths and lo.startswith("animationmanager.length "):
+            out.append(f"animationManager.length {anim_lengths[cur_anim]:.3f}")
+            anim_len_set = True
             continue
 
         if cur_trigger == "zoom" and lo.startswith("animationtrigger.fadeintime "):
@@ -292,21 +314,28 @@ def patch_anim1p(inc_text, prof, new_reload=None):
                 zoom_trig_fade_set = True
             continue
         if cur_trigger == "root" and lo == "animationtrigger.addbundle zoomtransition":
-            # Drop BF2's 2-frame hard-snap zoomTransition stub so Trigger zoom's fadeInTime smoothly raises the 3D gun!
             continue
 
-        if cur_bundle in ("deploy", "run", "sprint", "zoom_run") and lo.startswith("animationbundle.fadeouttime "):
-            out.append("animationBundle.fadeOutTime 0.16")
-            continue
-        if cur_bundle in ("run", "sprint") and stand_anim and lo.startswith("animationbundle.addanimation "):
-            out.append(f"animationBundle.addAnimation {stand_anim}")
-            continue
-        if cur_bundle == "zoom_run" and zoom_stand_anim and lo.startswith("animationbundle.addanimation "):
-            out.append(f"animationBundle.addAnimation {zoom_stand_anim}")
+        if cur_bundle in ("deploy", "run", "sprint", "zoom_run"):
+            if lo.startswith("animationbundle.fadeouttime "):
+                out.append("animationBundle.fadeOutTime 0.18")
+                continue
+            if lo.startswith("animationbundle.fadeintime "):
+                out.append("animationBundle.fadeInTime 0.14")
+                bundle_fadein_set = True
+                continue
+            if lo.startswith("animationbundle.addanimation "):
+                if not bundle_fadein_set and cur_bundle in ("run", "sprint", "zoom_run"):
+                    out.append("animationBundle.fadeInTime 0.14")
+                    bundle_fadein_set = True
+                out.append(remap_line(ln))
+                continue
+        if cur_bundle == "still" and lo.startswith("animationbundle.addanimation "):
+            out.append(remap_line(ln))
             continue
         if cur_bundle == "zoom_still" and lo.startswith("animationbundle.addanimation "):
             out.append(f"animationBundle.fadeInTime {prof['tozoomLen'] * 0.85:.2f}")
-            out.append(ln)
+            out.append(remap_line(ln))
             continue
         if cur_bundle == "zoom_fire":
             if lo.startswith("animationbundle.abruptplayback "):
@@ -336,8 +365,9 @@ def patch_anim1p(inc_text, prof, new_reload=None):
 
 
 def generate(objects_server_zips, objects_client_zips=(), level_name="Karkand_Nightfall"):
-    # Index stock AnimationSystem1p.inc files AND detect 2D blurscope iron-sight meshes (read-only)
+    # Index stock AnimationSystem1p.inc & 1P .baf files (read-only)
     cli_inc = {}
+    cli_baf = {}
     blurscope_geoms = set()
     for zp in objects_client_zips:
         z = zipfile.ZipFile(zp)
@@ -345,6 +375,8 @@ def generate(objects_server_zips, objects_client_zips=(), level_name="Karkand_Ni
             lo = n.lower()
             if lo.endswith("animationsystem1p.inc"):
                 cli_inc[lo] = z.read(n).decode("latin1", "ignore")
+            elif lo.startswith("weapons/handheld/") and lo.endswith(".baf"):
+                cli_baf[lo] = z.read(n)
             elif lo.startswith("weapons/handheld/") and lo.endswith(".bundledmesh"):
                 data = z.read(n)
                 if b"blurscope" in data.lower():
@@ -483,14 +515,42 @@ def generate(objects_server_zips, objects_client_zips=(), level_name="Karkand_Ni
             if p["vel"] is not None:
                 out.append(f"ObjectTemplate.velocity {p['vel']}")
 
-            # Map-local 1P weapon handling & animation override under Levels/<level>/Nightfall/Anim1p/
+            # Map-local 1P weapon handling & native 3D BF4 .baf animations under Levels/<level>/Nightfall/Anim1p/
             ma = re.search(r"ObjectTemplate\.animationSystem1P (\S+)", t)
             if ma:
                 a_path = ma.group(1).replace("\\", "/")
                 rel_key = a_path[len("Objects/"):].lower() if a_path.lower().startswith("objects/") else a_path.lower()
                 if rel_key in cli_inc:
+                    inc_raw = cli_inc[rel_key]
+                    bmap = extract_bundle_bafs(inc_raw)
+                    wscale = WEIGHT_SCALES.get(cls, 1.0)
+                    baf_remap = {}
+
+                    def _strip_obj(bp):
+                        s = bp.replace("\\", "/")
+                        return s[len("Objects/"):].lower() if s.lower().startswith("objects/") else s.lower()
+
+                    stand_bytes = cli_baf.get(_strip_obj(bmap["still"])) if "still" in bmap else None
+                    zstand_bytes = cli_baf.get(_strip_obj(bmap["zoom_still"])) if "zoom_still" in bmap else None
+                    if stand_bytes:
+                        if "run" in bmap:
+                            rel_b = f"Nightfall/Anim1p/{wname.lower()}_bf4_walk.baf"
+                            anim1p_files[rel_b] = bf4_baf.make_bf4_cycle(stand_bytes, "walk", nframes=30, weight_scale=wscale)
+                            baf_remap[bmap["run"]] = f"Levels/{level_name}/{rel_b}"
+                        if "sprint" in bmap:
+                            rel_b = f"Nightfall/Anim1p/{wname.lower()}_bf4_sprint.baf"
+                            anim1p_files[rel_b] = bf4_baf.make_bf4_cycle(stand_bytes, "sprint", nframes=30, weight_scale=wscale)
+                            baf_remap[bmap["sprint"]] = f"Levels/{level_name}/{rel_b}"
+                        rel_b = f"Nightfall/Anim1p/{wname.lower()}_bf4_idle.baf"
+                        anim1p_files[rel_b] = bf4_baf.make_bf4_cycle(stand_bytes, "idle", nframes=48, weight_scale=wscale)
+                        baf_remap[bmap["still"]] = f"Levels/{level_name}/{rel_b}"
+                    if zstand_bytes and "zoom_run" in bmap:
+                        rel_b = f"Nightfall/Anim1p/{wname.lower()}_bf4_zwalk.baf"
+                        anim1p_files[rel_b] = bf4_baf.make_bf4_cycle(zstand_bytes, "zoom_walk", nframes=30, weight_scale=wscale)
+                        baf_remap[bmap["zoom_run"]] = f"Levels/{level_name}/{rel_b}"
+
                     out_rel = f"Nightfall/Anim1p/{wname.lower()}_1p.inc"
-                    anim1p_files[out_rel] = patch_anim1p(cli_inc[rel_key], p, new_reload=new_reload)
+                    anim1p_files[out_rel] = patch_anim1p(inc_raw, p, new_reload=new_reload, baf_remap=baf_remap)
                     out.append(f"ObjectTemplate.animationSystem1P Levels/{level_name}/{out_rel}")
 
             if proj and proj.lower() not in seen_p and p["dmg"] is not None:
