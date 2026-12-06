@@ -1625,6 +1625,9 @@ bool  g_1pSwayActive = false;
 float g_1pCamSway[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 float g_swayProj[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 float g_swayViewProj[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+void* g_savedRv = nullptr;
+float g_savedRvProj[16] = {};
+float g_savedRvVp[16] = {};
 unsigned g_rvProjHits = 0, g_rvVpHits = 0;
 bool g_rvSwayLogged = false;
 
@@ -1756,9 +1759,48 @@ static void HookRenderViewSEH(HMODULE rend)
 }
 }
 
+static void PatchRvMemorySEH(bool apply)
+{
+    __try
+    {
+        if (apply)
+        {
+            void* rv = GetWorldRenderViewSEH();
+            if (!rv || !g_origRvGetProj) return;
+            void** vt = *(void***)rv;
+            const float* view = ((RvGetMat_t)vt[26])(rv);
+            const float* origProj = g_origRvGetProj(rv);
+            const float* origVp = g_origRvGetViewProj ? g_origRvGetViewProj(rv) : (const float*)((BYTE*)rv + 0xFC);
+            if (!view || !origProj || !origVp) return;
+            memcpy(g_savedRvProj, (BYTE*)rv + 0x13C, 64);
+            memcpy(g_savedRvVp,   (BYTE*)rv + 0xFC,  64);
+            g_savedRv = rv;
+            MulMat4Row(g_1pCamSway, origProj, g_swayProj);
+            MulMat4Row(view, g_swayProj, g_swayViewProj);
+            memcpy((BYTE*)rv + 0x13C, g_swayProj, 64);
+            memcpy((BYTE*)rv + 0xFC,  g_swayViewProj, 64);
+        }
+        else if (g_savedRv)
+        {
+            void* rv = g_savedRv;
+            g_savedRv = nullptr;
+            if (*(void**)rv == g_rvVtbl)
+            {
+                memcpy((BYTE*)rv + 0x13C, g_savedRvProj, 64);
+                memcpy((BYTE*)rv + 0xFC,  g_savedRvVp,   64);
+            }
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_savedRv = nullptr; }
+}
+
 void FxPatch_SetWorldCameraPhase(bool inWorld)
 {
-    if (inWorld) g_1pSwayActive = false;
+    if (inWorld && g_1pSwayActive)
+    {
+        PatchRvMemorySEH(false);
+        g_1pSwayActive = false;
+    }
 }
 
 void FxPatch_Set1PSway(bool active, const float mCamSway[16])
@@ -1766,6 +1808,7 @@ void FxPatch_Set1PSway(bool active, const float mCamSway[16])
     if (active && mCamSway)
     {
         memcpy(g_1pCamSway, mCamSway, 64);
+        PatchRvMemorySEH(true);
         g_1pSwayActive = true;
     }
     else
@@ -1775,6 +1818,7 @@ void FxPatch_Set1PSway(bool active, const float mCamSway[16])
             g_rvSwayLogged = true;
             Log("BF4 1P RenderView kinematics active: getProjHits=%u getViewProjHits=%u (unified zero-ghosting)", g_rvProjHits, g_rvVpHits);
         }
+        PatchRvMemorySEH(false);
         g_1pSwayActive = false;
     }
 }
@@ -1855,6 +1899,29 @@ bool FxPatch_IsCamInVehicle(const float camPos[3], bool /*isFirstPerson*/)
     }
     LeaveCriticalSection(&g_vehLock);
     return nearVeh;
+}
+
+// Tight 1.85m cabin check: true ONLY when the local camera is literally seated inside a vehicle cockpit/turret
+// (never triggered by walking past a parked Humvee/APC at spawn!).
+bool FxPatch_IsInsideVehicleCabin(const float camPos[3])
+{
+    if (!g_vehLockInit) return false;
+    bool inside = false;
+    EnterCriticalSection(&g_vehLock);
+    for (const auto& av : g_activeVehicles)
+    {
+        __try
+        {
+            BYTE* p = (BYTE*)av.pco;
+            if (!p || *(uintptr_t*)p != av.expectedVtbl) continue;
+            const float* w = (const float*)(p + 0x88);
+            float dx = w[12] - camPos[0], dy = w[13] - camPos[1], dz = w[14] - camPos[2];
+            if (dx * dx + dy * dy + dz * dz < 1.85f * 1.85f) { inside = true; break; }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    LeaveCriticalSection(&g_vehLock);
+    return inside;
 }
 
 void FxPatch_ClearActiveVehicles()

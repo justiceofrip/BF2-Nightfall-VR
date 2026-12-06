@@ -75,6 +75,7 @@ int  FxPatch_GatherVehicleSpots(const float camPos[3], DeferredSpot* outSpots, i
 int  FxPatch_GatherTracers(const float camPos[3], const float view[16], const float proj[16],
                            TracerBeam* outBeams, int maxBeams);
 bool FxPatch_IsCamInVehicle(const float camPos[3], bool isFirstPerson);
+bool FxPatch_IsInsideVehicleCabin(const float camPos[3]);
 void FxPatch_SetLocalVehLightOff(bool off);
 void FxPatch_ClearActiveVehicles();
 int  FxPatch_ConsumeLocalShots();

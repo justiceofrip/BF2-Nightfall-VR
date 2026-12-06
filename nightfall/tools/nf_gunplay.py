@@ -298,7 +298,7 @@ def patch_anim1p(inc_text, prof, new_reload=None):
         if cur_bundle in ("deploy", "run", "sprint", "zoom_run") and lo.startswith("animationbundle.fadeouttime "):
             out.append("animationBundle.fadeOutTime 0.16")
             continue
-        if cur_bundle == "run" and stand_anim and lo.startswith("animationbundle.addanimation "):
+        if cur_bundle in ("run", "sprint") and stand_anim and lo.startswith("animationbundle.addanimation "):
             out.append(f"animationBundle.addAnimation {stand_anim}")
             continue
         if cur_bundle == "zoom_run" and zoom_stand_anim and lo.startswith("animationbundle.addanimation "):
