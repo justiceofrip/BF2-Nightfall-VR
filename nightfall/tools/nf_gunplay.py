@@ -27,8 +27,8 @@ PROFILES = {
         recUp=(0.35, 0.48), recLR=(-0.10, 0.10), recZoom=0.60, recFrames=5, recExp=2.5, recMove=0.45,
         zoomDelay=0.22, fovDelay=0.04, tozoomLen=0.24, dmg=30, minDmg=21, d1=28, d2=80, vel=600,
         reloadScale=0.82, deployLen=0.72,
-        spring=dict(amp="0.045/0.035/0.055", damp="2.40/2.40/1.00", stiff="12/12/14",
-                    move="3.8/3.0/3.4", look="2.6/2.2", fire="7/13/70"),
+        spring=dict(amp="0.055/0.042/0.068", damp="2.10/2.10/0.85", stiff="11/11/13",
+                    move="4.6/3.6/4.0", look="3.6/3.0", fire="9/16/84"),
     ),
     "carbine": dict(
         minDev=0.26, stand=1.0, crouch=0.85, lie=0.72, zoom=0.14,
@@ -36,8 +36,8 @@ PROFILES = {
         recUp=(0.32, 0.45), recLR=(-0.11, 0.11), recZoom=0.60, recFrames=5, recExp=2.5, recMove=0.42,
         zoomDelay=0.20, fovDelay=0.04, tozoomLen=0.22, dmg=29, minDmg=19, d1=22, d2=70, vel=560, rpm=750,
         reloadScale=0.80, deployLen=0.66,
-        spring=dict(amp="0.042/0.032/0.052", damp="2.40/2.40/1.00", stiff="13/13/15",
-                    move="3.6/2.8/3.2", look="2.4/2.0", fire="6/12/65"),
+        spring=dict(amp="0.050/0.038/0.062", damp="2.15/2.15/0.86", stiff="12/12/14",
+                    move="4.2/3.3/3.7", look="3.2/2.6", fire="8/15/78"),
     ),
     "ar_762": dict(
         minDev=0.30, stand=1.0, crouch=0.82, lie=0.68, zoom=0.12,
@@ -45,8 +45,8 @@ PROFILES = {
         recUp=(0.48, 0.65), recLR=(-0.14, 0.14), recZoom=0.62, recFrames=5, recExp=2.5, recMove=0.52,
         zoomDelay=0.23, fovDelay=0.04, tozoomLen=0.25, dmg=36, minDmg=25, d1=32, d2=90, vel=620, rpm=650,
         reloadScale=0.82, deployLen=0.76,
-        spring=dict(amp="0.048/0.038/0.058", damp="2.40/2.40/0.98", stiff="11/11/13",
-                    move="4.0/3.2/3.6", look="2.8/2.4", fire="8/15/78"),
+        spring=dict(amp="0.060/0.046/0.074", damp="2.05/2.05/0.82", stiff="10/10/12",
+                    move="4.8/3.8/4.2", look="4.0/3.2", fire="11/19/94"),
     ),
     "smg": dict(
         minDev=0.22, stand=1.0, crouch=0.88, lie=0.78, zoom=0.18,
@@ -54,8 +54,8 @@ PROFILES = {
         recUp=(0.24, 0.34), recLR=(-0.10, 0.10), recZoom=0.60, recFrames=4, recExp=2.5, recMove=0.35,
         zoomDelay=0.17, fovDelay=0.03, tozoomLen=0.19, dmg=26, minDmg=15, d1=16, d2=55, vel=480,
         reloadScale=0.80, deployLen=0.56,
-        spring=dict(amp="0.040/0.030/0.046", damp="2.40/2.40/1.00", stiff="14/14/16",
-                    move="3.4/2.6/3.0", look="2.2/1.9", fire="5/10/55"),
+        spring=dict(amp="0.046/0.035/0.056", damp="2.20/2.20/0.88", stiff="13/13/15",
+                    move="3.8/3.0/3.4", look="2.8/2.4", fire="6/12/64"),
     ),
     "lmg_light": dict(
         minDev=0.38, stand=1.20, crouch=0.82, lie=0.55, zoom=0.16,
@@ -451,10 +451,12 @@ def generate(objects_server_zips, objects_client_zips=(), level_name="Karkand_Ni
                 f"ObjectTemplate.zoom.zoomDelay {p['zoomDelay']:g}",
                 f"ObjectTemplate.zoom.changeFovDelay {p['fovDelay']:g}",
             ]
-            # Keep stock aligned zoomLod 1 on all weapons (DICE's geom0 lod0 hipfire meshes on M249/M16/etc.
-            # have unaligned rear sights and open backface gaps near the receiver). Instead, smooth 3D hip-to-eye
-            # raise (fadeInTime) + PS2Light's BF4-style smooth eased FOV (starting at fovDelay 0.03-0.05s)
-            # delivers a fluid modern ADS transition while locking onto 100%-centered, watertight sights!
+            # True 3D ADS (keeps full 3D weapon model lod0 raised to your eye instead of BF2's flat 2D cutout lod1)
+            # on all iron-sight & reflex-sight weapons; keep optical scopes (snipers, DMRs, F2000, L85, G36E) on lod1!
+            OPTIC_SCOPES = {"sasrif_fn2000", "gbrif_sa80a2_l85", "usrif_sa80", "sasrif_g36e"}
+            if cls not in ("dmr", "sniper", "sniper_50") and wname.lower() not in OPTIC_SCOPES:
+                out.append("ObjectTemplate.zoom.zoomLod 0")
+                out.append("ObjectTemplate.zoom.disableMuzzleWhenZoomed 0")
             if p["vel"] is not None:
                 out.append(f"ObjectTemplate.velocity {p['vel']}")
 

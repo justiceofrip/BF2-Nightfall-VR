@@ -58,7 +58,7 @@ fopen_t g_origFopen;
 CreateDirectoryA_t g_origCreateDirectoryA;
 IDirect3DDevice9* g_dev;
 int g_mode = 1;            // shaderPatch from the ini (read once at install)
-const char* kCacheDir = "cache_ps2light_v16";   // v16: 1:1 BF4 3D procedural 1P weapon sway/inertia/ADS/kick (c248..c251) + vs_2_0 promotion
+const char* kCacheDir = "cache_ps2light_v17";   // v17: clean 1P rendering (zero c248 ghosting; native BF4 3D cameraSpring + zoomLod 0 ADS)
 unsigned g_stat[3], g_unchanged, g_origFailed;
 
 const char* kHelper =
@@ -579,22 +579,6 @@ void PatchGlobalNight(std::string& s, unsigned& count)
     {
         hit |= ReplaceAll(s, "\treturn finalColor;",
                              "\tfinalColor.rgb *= ps2l_nightWater();\n\treturn finalColor;", count);
-    }
-
-    // 1:1 BF4 procedural 3D 1P weapon sway/inertia/kick transform (Identity for world draws; M_clipSway for 1P weapon+arms)
-    if (s.find("Out.HPos = mul(getWorldPos(input), ViewProjection);") != std::string::npos &&
-        s.find("ps2l_1pSway") == std::string::npos)
-    {
-        s.insert(0, "row_major float4x4 ps2l_1pSway : register(c248);\n");
-        ReplaceAll(s, "Out.HPos = mul(getWorldPos(input), ViewProjection);",
-                      "Out.HPos = mul(mul(getWorldPos(input), ViewProjection), ps2l_1pSway);", count);
-    }
-    if (s.find("Out.Pos = mul(objSpacePosition, WorldViewProjection);") != std::string::npos &&
-        s.find("ps2l_1pSway") == std::string::npos)
-    {
-        s.insert(0, "row_major float4x4 ps2l_1pSway : register(c248);\n");
-        ReplaceAll(s, "Out.Pos = mul(objSpacePosition, WorldViewProjection);",
-                      "Out.Pos = mul(mul(objSpacePosition, WorldViewProjection), ps2l_1pSway);", count);
     }
 
     if (hit)

@@ -40,100 +40,100 @@ BF4_CLASSES = {
         fireDev=(1.05, 0.09, 1.35), speedDev=(0.24, 0.09, 0.09, 1.80), miscDev=(1.1, 0.45, 1.8),
         recUp=(0.26, 0.34), recLR=(-0.10, 0.16), recZoom=0.58, recFrames=5, recExp=2.4, recMove=0.38,
         zoomDelay=0.20, fovDelay=0.03, tozoomLen=0.21, dmg=24.5, minDmg=18.0, d1=8, d2=55, vel=630, grav=1.0,
-        reloadScale=0.80, deployLen=0.68,
-        # Light native cameraSpring so PS2Light's 60/120Hz Frostbite 3D sway & shoulder kick stays crisp without double-swaying!
-        spring=dict(amp="0.022/0.018/0.026", damp="2.60/2.60/1.15", stiff="14/14/16",
-                    move="1.8/1.4/1.6", look="1.2/1.0", fire="3/6/32"),
+        reloadScale=0.80, deployLen=0.68, zoomLod3D=True,
+        # Full BF4 3D weapon sway, mouse-look inertia, strafe bob, and Z-axis shoulder kickback (100% unified 3D rig, zero ghosting!)
+        spring=dict(amp="0.055/0.042/0.068", damp="2.10/2.10/0.85", stiff="11/11/13",
+                    move="4.6/3.6/4.0", look="3.6/3.0", fire="9/16/84"),
     ),
     "ar_762": dict(
         minDev=0.20, stand=1.0, crouch=0.78, lie=0.62, zoom=0.08,
         fireDev=(1.15, 0.11, 1.25), speedDev=(0.28, 0.10, 0.10, 1.65), miscDev=(1.2, 0.50, 1.7),
         recUp=(0.40, 0.50), recLR=(-0.14, 0.16), recZoom=0.60, recFrames=5, recExp=2.4, recMove=0.46,
         zoomDelay=0.22, fovDelay=0.03, tozoomLen=0.23, dmg=33.0, minDmg=21.6, d1=8, d2=60, vel=590, grav=1.0,
-        reloadScale=0.80, deployLen=0.72,
-        spring=dict(amp="0.025/0.020/0.030", damp="2.60/2.60/1.10", stiff="13/13/15",
-                    move="2.0/1.6/1.8", look="1.4/1.2", fire="4/7/38"),
+        reloadScale=0.80, deployLen=0.72, zoomLod3D=True,
+        spring=dict(amp="0.060/0.046/0.074", damp="2.05/2.05/0.82", stiff="10/10/12",
+                    move="4.8/3.8/4.2", look="4.0/3.2", fire="11/19/94"),
     ),
     "carbine": dict(
         minDev=0.24, stand=1.0, crouch=0.82, lie=0.68, zoom=0.10,
         fireDev=(1.05, 0.095, 1.40), speedDev=(0.20, 0.075, 0.075, 1.90), miscDev=(1.0, 0.40, 1.9),
         recUp=(0.26, 0.35), recLR=(-0.12, 0.14), recZoom=0.58, recFrames=5, recExp=2.4, recMove=0.36,
         zoomDelay=0.18, fovDelay=0.025, tozoomLen=0.19, dmg=24.5, minDmg=15.4, d1=8, d2=50, vel=560, grav=1.0,
-        reloadScale=0.78, deployLen=0.62,
-        spring=dict(amp="0.020/0.016/0.024", damp="2.60/2.60/1.15", stiff="15/15/17",
-                    move="1.7/1.3/1.5", look="1.1/0.9", fire="3/6/30"),
+        reloadScale=0.78, deployLen=0.62, zoomLod3D=True,
+        spring=dict(amp="0.050/0.038/0.062", damp="2.15/2.15/0.86", stiff="12/12/14",
+                    move="4.2/3.3/3.7", look="3.2/2.6", fire="8/15/78"),
     ),
     "smg": dict(
         minDev=0.20, stand=1.0, crouch=0.85, lie=0.75, zoom=0.14,
         fireDev=(0.95, 0.085, 1.50), speedDev=(0.14, 0.05, 0.05, 2.00), miscDev=(0.9, 0.35, 2.0),
         recUp=(0.20, 0.28), recLR=(-0.11, 0.12), recZoom=0.56, recFrames=4, recExp=2.4, recMove=0.30,
         zoomDelay=0.15, fovDelay=0.02, tozoomLen=0.16, dmg=22.5, minDmg=13.5, d1=8, d2=45, vel=460, grav=1.0,
-        reloadScale=0.78, deployLen=0.52,
-        spring=dict(amp="0.018/0.014/0.022", damp="2.60/2.60/1.15", stiff="16/16/18",
-                    move="1.5/1.2/1.4", look="1.0/0.8", fire="2/5/25"),
+        reloadScale=0.78, deployLen=0.52, zoomLod3D=True,
+        spring=dict(amp="0.046/0.035/0.056", damp="2.20/2.20/0.88", stiff="13/13/15",
+                    move="3.8/3.0/3.4", look="2.8/2.4", fire="6/12/64"),
     ),
     "lmg_light": dict(
         minDev=0.32, stand=1.18, crouch=0.80, lie=0.45, zoom=0.12,
         fireDev=(1.40, 0.085, 1.15), speedDev=(0.48, 0.14, 0.14, 1.40), miscDev=(1.4, 0.60, 1.5),
         recUp=(0.27, 0.36), recLR=(-0.14, 0.16), recZoom=0.55, recFrames=5, recExp=2.4, recMove=0.40,
         zoomDelay=0.25, fovDelay=0.04, tozoomLen=0.26, dmg=24.5, minDmg=18.0, d1=8, d2=60, vel=620, grav=1.0, heat=0.007,
-        reloadScale=0.84, deployLen=0.90,
-        spring=dict(amp="0.032/0.026/0.038", damp="2.30/2.30/1.05", stiff="12/12/14",
-                    move="2.4/2.0/2.2", look="1.8/1.5", fire="5/9/44"),
+        reloadScale=0.84, deployLen=0.90, zoomLod3D=True,
+        spring=dict(amp="0.078/0.060/0.090", damp="1.85/1.85/0.82", stiff="9/9/11",
+                    move="6.0/4.8/5.4", look="5.0/4.0", fire="12/21/102"),
     ),
     "lmg_heavy": dict(
         minDev=0.35, stand=1.22, crouch=0.78, lie=0.42, zoom=0.12,
         fireDev=(1.50, 0.10, 1.05), speedDev=(0.55, 0.16, 0.16, 1.30), miscDev=(1.5, 0.65, 1.4),
         recUp=(0.40, 0.52), recLR=(-0.16, 0.16), recZoom=0.55, recFrames=5, recExp=2.4, recMove=0.48,
         zoomDelay=0.27, fovDelay=0.04, tozoomLen=0.28, dmg=33.0, minDmg=21.6, d1=8, d2=65, vel=600, grav=1.0, heat=0.012,
-        reloadScale=0.84, deployLen=0.98,
-        spring=dict(amp="0.036/0.028/0.042", damp="2.30/2.30/1.02", stiff="11/11/13",
-                    move="2.6/2.1/2.4", look="2.0/1.6", fire="6/11/50"),
+        reloadScale=0.84, deployLen=0.98, zoomLod3D=True,
+        spring=dict(amp="0.084/0.064/0.096", damp="1.80/1.80/0.80", stiff="8/8/10",
+                    move="6.4/5.0/5.8", look="5.4/4.4", fire="14/24/112"),
     ),
     "dmr": dict(
         minDev=0.75, stand=1.0, crouch=0.78, lie=0.60, zoom=0.02,
         fireDev=(0.95, 0.18, 1.80), speedDev=(0.40, 0.12, 0.12, 1.80), miscDev=(1.3, 0.55, 1.7),
         recUp=(0.55, 0.70), recLR=(-0.09, 0.11), recZoom=0.50, recFrames=5, recExp=2.4, recMove=0.50,
         zoomDelay=0.20, fovDelay=0.03, tozoomLen=0.22, dmg=43.0, minDmg=34.0, d1=15, d2=75, vel=670, grav=1.0,
-        reloadScale=0.82, deployLen=0.76,
-        spring=dict(amp="0.028/0.022/0.034", damp="2.50/2.50/1.10", stiff="13/13/15",
-                    move="2.2/1.8/2.0", look="1.6/1.4", fire="5/10/46"),
+        reloadScale=0.82, deployLen=0.76, zoomLod3D=False,
+        spring=dict(amp="0.066/0.050/0.078", damp="2.10/2.10/0.90", stiff="10/10/12",
+                    move="5.0/4.0/4.4", look="4.2/3.4", fire="10/22/102"),
     ),
     "sniper": dict(
         minDev=1.50, stand=1.0, crouch=0.82, lie=0.65, zoom=0.001,
         fireDev=(1.30, 0.65, 1.80), speedDev=(0.75, 0.22, 0.22, 2.00), miscDev=(1.7, 0.80, 1.8),
         recUp=(1.00, 1.28), recLR=(-0.10, 0.10), recZoom=0.50, recFrames=5, recExp=2.4, recMove=0.60,
         zoomDelay=0.22, fovDelay=0.04, tozoomLen=0.24, dmg=100.0, minDmg=59.0, d1=15, d2=110, vel=670, grav=1.0,
-        reloadScale=0.85, deployLen=0.82,
-        spring=dict(amp="0.030/0.024/0.036", damp="2.60/2.60/1.15", stiff="13/13/15",
-                    move="2.2/1.8/2.0", look="1.6/1.4", fire="4/11/48"),
+        reloadScale=0.85, deployLen=0.82, zoomLod3D=False,
+        spring=dict(amp="0.068/0.052/0.082", damp="2.20/2.20/0.95", stiff="10/10/12",
+                    move="5.2/4.2/4.6", look="4.4/3.6", fire="10/24/106"),
     ),
     "sniper_50": dict(
         minDev=1.90, stand=1.05, crouch=0.82, lie=0.62, zoom=0.001,
         fireDev=(1.50, 0.85, 1.70), speedDev=(0.95, 0.28, 0.28, 1.90), miscDev=(1.9, 0.90, 1.7),
         recUp=(1.35, 1.65), recLR=(-0.14, 0.14), recZoom=0.50, recFrames=6, recExp=2.4, recMove=0.70,
         zoomDelay=0.25, fovDelay=0.04, tozoomLen=0.26, dmg=110.0, minDmg=85.0, d1=40, d2=180, vel=820, grav=0.85,
-        reloadScale=0.85, deployLen=0.90,
-        spring=dict(amp="0.034/0.026/0.040", damp="2.60/2.60/1.10", stiff="12/12/14",
-                    move="2.4/2.0/2.2", look="1.8/1.6", fire="5/12/54"),
+        reloadScale=0.85, deployLen=0.90, zoomLod3D=False,
+        spring=dict(amp="0.074/0.058/0.088", damp="2.20/2.20/0.92", stiff="9/9/11",
+                    move="5.6/4.6/5.0", look="4.8/4.0", fire="12/26/118"),
     ),
     "pistol": dict(
         minDev=0.22, stand=1.0, crouch=0.86, lie=0.76, zoom=0.14,
         fireDev=(0.95, 0.12, 1.60), speedDev=(0.15, 0.05, 0.05, 1.80), miscDev=(0.9, 0.35, 1.9),
         recUp=(0.35, 0.48), recLR=(-0.05, 0.07), recZoom=0.50, recFrames=4, recExp=2.4, recMove=0.40,
         zoomDelay=0.13, fovDelay=0.02, tozoomLen=0.14, dmg=27.0, minDmg=13.5, d1=8, d2=40, vel=420, grav=1.0,
-        reloadScale=0.78, deployLen=0.42,
-        spring=dict(amp="0.022/0.018/0.026", damp="2.10/2.10/1.05", stiff="16/16/18",
-                    move="1.6/1.3/1.5", look="1.2/1.0", fire="3/6/28"),
+        reloadScale=0.78, deployLen=0.42, zoomLod3D=True,
+        spring=dict(amp="0.054/0.042/0.062", damp="1.75/1.75/0.85", stiff="14/14/16",
+                    move="4.2/3.2/3.6", look="3.2/2.6", fire="7/15/68"),
     ),
     "shotgun": dict(
         minDev=0.72, stand=1.0, crouch=0.86, lie=0.78, zoom=0.65,
         fireDev=(1.15, 0.20, 1.25), speedDev=(0.32, 0.10, 0.10, 1.40), miscDev=(1.1, 0.45, 1.6),
         recUp=(1.10, 1.40), recLR=(-0.15, 0.15), recZoom=0.68, recFrames=5, recExp=2.4, recMove=0.58,
         zoomDelay=0.19, fovDelay=0.03, tozoomLen=0.20, dmg=None, minDmg=None, d1=None, d2=None, vel=None, grav=None,
-        reloadScale=0.82, deployLen=0.68,
-        spring=dict(amp="0.032/0.026/0.038", damp="2.10/2.10/1.00", stiff="13/13/15",
-                    move="2.2/1.8/2.0", look="1.6/1.4", fire="6/12/54"),
+        reloadScale=0.82, deployLen=0.68, zoomLod3D=True,
+        spring=dict(amp="0.072/0.056/0.088", damp="1.75/1.75/0.82", stiff="10/10/12",
+                    move="5.4/4.2/4.6", look="4.2/3.4", fire="14/28/122"),
     ),
 }
 
@@ -148,10 +148,10 @@ BF4_WEAPONS = {
     "rurif_gp25":        dict(rpm=700, dmg=24.5, minDmg=18.0, recUp=(0.24, 0.31), recLR=(-0.10, 0.14), vel=600),
     "usrif_g3a3":        dict(rpm=620, dmg=33.0, minDmg=21.6, recUp=(0.44, 0.54), recLR=(-0.14, 0.14), vel=580),  # BF4 SCAR-H
     "eurif_famas":       dict(rpm=1000, recUp=(0.30, 0.40), recLR=(-0.20, 0.22), vel=630),                        # BF4 FAMAS
-    "sasrif_fn2000":     dict(rpm=850, recUp=(0.28, 0.35), recLR=(-0.14, 0.14), vel=600),                         # BF4 F2000
-    "gbrif_sa80a2_l85":  dict(rpm=750, recUp=(0.24, 0.31), recLR=(-0.09, 0.12), vel=640),                         # BF4 L85A2
-    "usrif_sa80":        dict(rpm=750, recUp=(0.24, 0.31), recLR=(-0.09, 0.12), vel=640),
-    "sasrif_g36e":       dict(rpm=750, recUp=(0.24, 0.32), recLR=(-0.10, 0.12), vel=620),                         # BF4 M416/G36
+    "sasrif_fn2000":     dict(rpm=850, recUp=(0.28, 0.35), recLR=(-0.14, 0.14), vel=600, zoomLod3D=False),        # BF4 F2000 (optic)
+    "gbrif_sa80a2_l85":  dict(rpm=750, recUp=(0.24, 0.31), recLR=(-0.09, 0.12), vel=640, zoomLod3D=False),        # BF4 L85A2 (SUSAT)
+    "usrif_sa80":        dict(rpm=750, recUp=(0.24, 0.31), recLR=(-0.09, 0.12), vel=640, zoomLod3D=False),
+    "sasrif_g36e":       dict(rpm=750, recUp=(0.24, 0.32), recLR=(-0.10, 0.12), vel=620, zoomLod3D=False),        # G36E (optic)
     "usrif_g36c":        dict(rpm=650, recUp=(0.22, 0.28), recLR=(-0.10, 0.12), vel=550),                         # BF4 G36C
     "usrif_fnscarl":     dict(rpm=650, recUp=(0.24, 0.30), recLR=(-0.10, 0.11), vel=620),                         # BF4 SAR-21/SCAR
     "chrif_type95":      dict(rpm=650, recUp=(0.22, 0.28), recLR=(-0.09, 0.11), vel=600),                         # BF4 QBZ-95-1
@@ -208,6 +208,10 @@ def build_bf4_tweak_append(wname, proj, p, new_reload):
         f"ObjectTemplate.zoom.zoomDelay {p['zoomDelay']:g}",
         f"ObjectTemplate.zoom.changeFovDelay {p['fovDelay']:g}",
     ]
+    if p.get("zoomLod3D"):
+        # True 3D ADS (keeps full 3D weapon model lod0 raised to your eye instead of BF2's flat 2D cutout lod1!)
+        out.append("ObjectTemplate.zoom.zoomLod 0")
+        out.append("ObjectTemplate.zoom.disableMuzzleWhenZoomed 0")
     if p.get("vel") is not None:
         out.append(f"ObjectTemplate.velocity {p['vel']}")
     if proj and p.get("dmg") is not None:
